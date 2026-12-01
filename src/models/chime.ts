@@ -62,7 +62,7 @@ const chimeCompositionSchema = new Schema<ChimeCompositionDoc>(
     hidden: { type: Boolean, required: true },
     createdAt: { type: String, required: true },
     creatorHash: String,
-    place: { type: new Schema<ChimePlace>({ city: String, region: String, country: String }, { _id: false, strict: true }), default: undefined },
+    place: { type: new Schema<ChimePlace>({ city: String, region: String, country: String, latitude: Number, longitude: Number }, { _id: false, strict: true }), default: undefined },
   },
   { ...docOptions, collection: 'chime_compositions' },
 );

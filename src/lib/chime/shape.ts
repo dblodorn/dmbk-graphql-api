@@ -116,6 +116,9 @@ export interface ChimePlace {
   region?: string;
   /** ISO 3166-1 alpha-2, in capitals. */
   country?: string;
+  /** The platform's point for the visitor's IP, as given (not rounded): both or neither. */
+  latitude?: number;
+  longitude?: number;
 }
 
 export const PLACE_PART_MAX = 64;
@@ -131,8 +134,14 @@ export const PlaceInputSchema = z
     country: placePart.transform((v) => v?.toUpperCase()).refine((v) => v === undefined || COUNTRY_PATTERN.test(v), {
       message: 'A country is two letters.',
     }),
+    latitude: z.number().min(-90).max(90).nullish().transform((v) => v ?? undefined),
+    longitude: z.number().min(-180).max(180).nullish().transform((v) => v ?? undefined),
   })
   .strict()
+  .refine((p) => p == null || (p.latitude === undefined) === (p.longitude === undefined), {
+    message: 'Latitude and longitude come together.',
+    path: ['latitude'],
+  })
   .nullish()
   .transform((p): ChimePlace | undefined => {
     if (!p) return undefined;
@@ -183,7 +192,11 @@ export function compositionJsonSchema(): Record<string, unknown> {
           city: { bsonType: 'string', minLength: 1, maxLength: PLACE_PART_MAX },
           region: { bsonType: 'string', minLength: 1, maxLength: PLACE_PART_MAX },
           country: { bsonType: 'string', pattern: COUNTRY_PATTERN.source },
+          // the driver stores a whole number as int, so both types
+          latitude: { bsonType: ['double', 'int'], minimum: -90, maximum: 90 },
+          longitude: { bsonType: ['double', 'int'], minimum: -180, maximum: 180 },
         },
+        dependencies: { latitude: ['longitude'], longitude: ['latitude'] },
       },
     },
   };
