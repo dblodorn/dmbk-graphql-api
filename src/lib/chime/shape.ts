@@ -110,7 +110,37 @@ export const UnitInputSchema = z
 
 export const UnitsInputSchema = z.array(UnitInputSchema).min(1).max(MAX_UNITS);
 
-/** The collection validator: document and unit, every field but `instrument`, `patch` and `creatorHash` required, nothing else allowed. */
+/** An approximate place (city, region, country), each part optional. Only ever set by the client's server with its visitor's yes. */
+export interface ChimePlace {
+  city?: string;
+  region?: string;
+  /** ISO 3166-1 alpha-2, in capitals. */
+  country?: string;
+}
+
+export const PLACE_PART_MAX = 64;
+export const COUNTRY_PATTERN = /^[A-Z]{2}$/;
+
+const placePart = z.string().trim().max(PLACE_PART_MAX).nullish().transform((v) => v || undefined);
+
+/** Trims each part, drops empty ones and capitalizes the country; a place with no part left becomes undefined. */
+export const PlaceInputSchema = z
+  .object({
+    city: placePart,
+    region: placePart,
+    country: placePart.transform((v) => v?.toUpperCase()).refine((v) => v === undefined || COUNTRY_PATTERN.test(v), {
+      message: 'A country is two letters.',
+    }),
+  })
+  .strict()
+  .nullish()
+  .transform((p): ChimePlace | undefined => {
+    if (!p) return undefined;
+    const place = Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) as ChimePlace;
+    return Object.keys(place).length ? place : undefined;
+  });
+
+/** The collection validator: document and unit, every field but `instrument`, `patch`, `creatorHash` and `place` required, nothing else allowed. */
 export function compositionJsonSchema(): Record<string, unknown> {
   const intProps = Object.fromEntries(
     Object.entries(INT_FIELDS).map(([name, [minimum, maximum]]) => [name, { bsonType: 'int', minimum, maximum }]),
@@ -144,6 +174,17 @@ export function compositionJsonSchema(): Record<string, unknown> {
       createdAt: { bsonType: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$' },
       // allowed, not required: compositions saved without a device key, and every one stored before keys, have none
       creatorHash: { bsonType: 'string', pattern: '^[0-9a-f]{64}$' },
+      // allowed, not required: only saves the visitor agreed to locate carry one
+      place: {
+        bsonType: 'object',
+        additionalProperties: false,
+        minProperties: 1,
+        properties: {
+          city: { bsonType: 'string', minLength: 1, maxLength: PLACE_PART_MAX },
+          region: { bsonType: 'string', minLength: 1, maxLength: PLACE_PART_MAX },
+          country: { bsonType: 'string', pattern: COUNTRY_PATTERN.source },
+        },
+      },
     },
   };
 }

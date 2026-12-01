@@ -1,6 +1,6 @@
 import { builder } from '../builder.js';
 import type { ChimeCompositionDoc } from '../../models/chime.js';
-import { DEFAULT_INSTRUMENT, INT_FIELDS, MAX_UNITS, type ChimeUnit } from '../../lib/chime/shape.js';
+import { DEFAULT_INSTRUMENT, INT_FIELDS, MAX_UNITS, PLACE_PART_MAX, type ChimePlace, type ChimeUnit } from '../../lib/chime/shape.js';
 import { cursorFor } from '../../lib/cursor.js';
 import { isCompositionCreator } from '../../lib/chime/repository.js';
 
@@ -102,6 +102,30 @@ export const ChimeUnitInputRef = builder.inputType('ChimeUnitInput', {
   }),
 });
 
+const PLACE_PARTS = {
+  city: `The city, at most ${PLACE_PART_MAX} characters.`,
+  region: `The state or province, typically an ISO 3166-2 subdivision code (\`CA\`), at most ${PLACE_PART_MAX} characters.`,
+  country: 'The ISO 3166-1 alpha-2 country code, in capitals (`US`).',
+} as const;
+
+export const ChimePlaceRef = builder.objectRef<ChimePlace>('ChimePlace').implement({
+  description: 'An approximate place, from the IP of the visitor who saved, attached only with their yes. Absent parts are null.',
+  fields: (t) => ({
+    city: t.string({ nullable: true, description: PLACE_PARTS.city, resolve: (p) => p.city ?? null }),
+    region: t.string({ nullable: true, description: PLACE_PARTS.region, resolve: (p) => p.region ?? null }),
+    country: t.string({ nullable: true, description: PLACE_PARTS.country, resolve: (p) => p.country ?? null }),
+  }),
+});
+
+export const ChimePlaceInputRef = builder.inputType('ChimePlaceInput', {
+  description: 'An approximate place to attach to a new composition, with the visitor\'s yes. Parts are trimmed, empty ones dropped; the country is capitalized and must be two letters.',
+  fields: (t) => ({
+    city: t.string({ description: PLACE_PARTS.city }),
+    region: t.string({ description: PLACE_PARTS.region }),
+    country: t.string({ description: 'An ISO 3166-1 alpha-2 country code.' }),
+  }),
+});
+
 export const ChimeCompositionRef = builder.objectRef<ChimeCompositionDoc>('ChimeComposition');
 
 builder.node(ChimeCompositionRef, {
@@ -114,6 +138,12 @@ builder.node(ChimeCompositionRef, {
     createdAt: t.exposeString('createdAt', { description: 'ISO-8601.' }),
     unitCount: t.int({ resolve: (c) => c.units.length }),
     units: t.field({ type: [ChimeUnitRef], description: 'In page order.', resolve: (c) => c.units }),
+    place: t.field({
+      type: ChimePlaceRef,
+      nullable: true,
+      description: 'The approximate place it was saved from, when the visitor agreed to attach one; null otherwise.',
+      resolve: (c) => c.place ?? null,
+    }),
     yours: t.boolean({
       description: 'True when this device key created the composition; false for any other or malformed key, and for compositions saved without one.',
       args: { creatorKey: t.arg.string({ required: true }) },

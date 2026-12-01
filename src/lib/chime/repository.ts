@@ -3,15 +3,17 @@ import { ChimeCompositionModel, type ChimeCompositionDoc } from '../../models/ch
 import { InvalidInputError, paginate, type Page, type PageArgs } from '../cursor.js';
 import { creatorHash } from '../device-key.js';
 import { fingerprint } from './fingerprint.js';
-import { UnitsInputSchema } from './shape.js';
+import { PlaceInputSchema, UnitsInputSchema } from './shape.js';
 import { compositionTitle } from './title.js';
 
 /*
  * Every chime-composition query and write goes through this module, and
  * visibility is decided here only. Public = `hidden: false`; admins see
  * everything. Saves are anonymous: a document records the units and what the
- * API derived from them, never who or where it came from. A save may carry the
- * browser's device key; only its hash is kept, on the composition it created.
+ * API derived from them, never who it came from. A save may carry the browser's
+ * device key; only its hash is kept, on the composition it created. It may also
+ * carry an approximate place, which the client's server sets only with its
+ * visitor's yes; like the owner, it goes only on the composition it created.
  */
 
 const CREATOR_SALT = 'chime-creator';
@@ -40,14 +42,25 @@ function invalid(issue: { path: PropertyKey[]; message: string }): InvalidInputE
 /**
  * Save a composition, or return the identical one already stored
  * (`created: false`). The unique fingerprint index settles two identical saves
- * racing each other. The creator's hash goes only on a new document: a
- * duplicate is returned untouched, so another key never takes it over.
+ * racing each other. The creator's hash and the place go only on a new
+ * document: a duplicate is returned untouched, so another key never takes it
+ * over and a later save never adds, changes or removes its place.
  */
-export async function saveComposition(input: unknown, creatorKey?: string | null): Promise<{ composition: ChimeCompositionDoc; created: boolean }> {
+export async function saveComposition(
+  input: unknown,
+  creatorKey?: string | null,
+  placeInput?: unknown,
+): Promise<{ composition: ChimeCompositionDoc; created: boolean }> {
   const owner = creatorKey == null ? undefined : creatorHash(CREATOR_SALT, creatorKey);
   const parsed = UnitsInputSchema.safeParse(input);
   if (!parsed.success) throw invalid(parsed.error.issues[0]);
   const units = parsed.data;
+  const placed = PlaceInputSchema.safeParse(placeInput);
+  if (!placed.success) {
+    const issue = placed.error.issues[0];
+    throw new InvalidInputError(`place${issue.path.map((p) => `.${String(p)}`).join('')}: ${issue.message}`);
+  }
+  const place = placed.data;
   const print = fingerprint(units);
 
   const doc: ChimeCompositionDoc = {
@@ -59,6 +72,7 @@ export async function saveComposition(input: unknown, creatorKey?: string | null
     hidden: false,
     createdAt: new Date().toISOString(),
     ...(owner ? { creatorHash: owner } : {}),
+    ...(place ? { place } : {}),
   };
   try {
     await ChimeCompositionModel.create(doc);

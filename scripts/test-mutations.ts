@@ -1089,7 +1089,7 @@ async function arenaSuite(token: string): Promise<void> {
 
 const CHIME_UNIT_FIELDS = 'volume tubes wind decay cutoff resonance root scale voice channel midiMode notes x y rank patch';
 const SAVE_CHIME = `mutation($input: DmbkSoundSaveChimeCompositionInput!) { dmbkSoundSaveChimeComposition(input: $input) {
-  created chimeComposition { id title unitCount createdAt hidden units { ${CHIME_UNIT_FIELDS} } } chimeCompositionEdge { cursor node { id } } } }`;
+  created chimeComposition { id title unitCount createdAt hidden place { city region country } units { ${CHIME_UNIT_FIELDS} } } chimeCompositionEdge { cursor node { id } } } }`;
 const HIDE_CHIME = `mutation($input: DmbkSoundSetChimeCompositionHiddenInput!) { dmbkSoundSetChimeCompositionHidden(input: $input) { chimeComposition { id hidden } } }`;
 const LIST_CHIMES = `query($first: Int, $after: String) { dmbkSoundChimeCompositions(first: $first, after: $after) {
   edges { cursor node { id title } } pageInfo { hasNextPage endCursor } } }`;
@@ -1112,8 +1112,8 @@ function chimeFixture(count = 2, overrides: Record<string, unknown> = {}) {
 async function chimeSuite(adminToken: string, memberToken: string): Promise<void> {
   console.log('\nChime compositions');
   const created: string[] = [];
-  const save = async (units: unknown[], endUserIp = visitor(), options: RequestOptions = {}) => {
-    const res = await gql(SAVE_CHIME, { input: { units } }, undefined, { endUserIp, ...options });
+  const save = async (units: unknown[], endUserIp = visitor(), options: RequestOptions = {}, place?: unknown) => {
+    const res = await gql(SAVE_CHIME, { input: { units, ...(place === undefined ? {} : { place }) } }, undefined, { endUserIp, ...options });
     const id = res.data?.dmbkSoundSaveChimeComposition?.chimeComposition?.id;
     if (id) created.push(localId(id));
     return res;
@@ -1147,6 +1147,31 @@ async function chimeSuite(adminToken: string, memberToken: string): Promise<void
     const vzOther = (await save(vzUnits.map((u, i) => (i === 0 ? { ...u, patch: patchB } : u)))).data?.dmbkSoundSaveChimeComposition;
     check('a changed patch is a new composition', vzOther?.created === true && vzOther.chimeComposition.id !== vz?.chimeComposition.id, vzOther);
     check('soundfont units come back with patch null', c?.units.every((u: any) => u.patch === null), c?.units);
+
+    // Approximate place: optional, normalized, kept only by the save that created the composition
+    check('a save without a place: place null', c?.place === null, c?.place);
+    const placed = (await save(chimeFixture(2), visitor(), {}, { city: ' Oakland ', region: 'CA', country: 'us' })).data?.dmbkSoundSaveChimeComposition;
+    const oakland = { city: 'Oakland', region: 'CA', country: 'US' };
+    check('place: trimmed, country capitalized', placed?.created === true && JSON.stringify(placed.chimeComposition.place) === JSON.stringify(oakland), placed?.chimeComposition.place);
+    const countryOnly = (await save(chimeFixture(1), visitor(), {}, { country: 'US', city: '' })).data?.dmbkSoundSaveChimeComposition;
+    check('place: country only, empty parts null', JSON.stringify(countryOnly?.chimeComposition.place) === JSON.stringify({ city: null, region: null, country: 'US' }), countryOnly?.chimeComposition.place);
+    const blank = (await save(chimeFixture(1), visitor(), {}, { city: '  ' })).data?.dmbkSoundSaveChimeComposition;
+    check('place: nothing left is no place', blank?.created === true && blank.chimeComposition.place === null, blank?.chimeComposition.place);
+    const unplacedUnits = chimeFixture(2);
+    const unplaced = (await save(unplacedUnits)).data?.dmbkSoundSaveChimeComposition;
+    const laterPlaced = (await save(unplacedUnits, visitor(), {}, oakland)).data?.dmbkSoundSaveChimeComposition;
+    check('a place on a later save of the same units is not added', laterPlaced?.created === false &&
+      laterPlaced.chimeComposition.id === unplaced?.chimeComposition.id && laterPlaced.chimeComposition.place === null, laterPlaced);
+    const placedUnits = chimeFixture(2);
+    await save(placedUnits, visitor(), {}, oakland);
+    const otherPlace = (await save(placedUnits, visitor(), {}, { city: 'Portland', region: 'OR', country: 'US' })).data?.dmbkSoundSaveChimeComposition;
+    const noPlace = (await save(placedUnits)).data?.dmbkSoundSaveChimeComposition;
+    check('a later save keeps the first place, with another place or none', otherPlace?.created === false && noPlace?.created === false &&
+      JSON.stringify(otherPlace.chimeComposition.place) === JSON.stringify(oakland) && JSON.stringify(noPlace.chimeComposition.place) === JSON.stringify(oakland), { otherPlace, noPlace });
+    for (const [name, bad] of [['65-character city', { city: 'x'.repeat(65) }], ['three-letter country', { country: 'USA' }]] as const) {
+      const { data, errors } = await save(chimeFixture(1), visitor(), {}, bad);
+      check(`place: ${name} → refused`, !data?.dmbkSoundSaveChimeComposition && codesOf(errors)[0] === 'BAD_USER_INPUT', errors);
+    }
 
     const refusedSave = async (name: string, bad: unknown[], codes = ['BAD_USER_INPUT']) => {
       const { data, errors } = await save(bad);

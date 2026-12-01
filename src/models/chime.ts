@@ -1,6 +1,6 @@
 import { Schema } from 'mongoose';
 import { soundDb } from '../db/mongoose.js';
-import type { ChimeUnit } from '../lib/chime/shape.js';
+import type { ChimePlace, ChimeUnit } from '../lib/chime/shape.js';
 
 /*
  * Saved windchime compositions in `dmbk-sound.chime_compositions`, which this
@@ -25,6 +25,8 @@ export interface ChimeCompositionDoc {
   createdAt: string;
   /** `sha256("chime-creator:" + device key)` of the key that created it; absent for keyless saves and older ones. */
   creatorHash?: string;
+  /** The approximate place the visitor agreed to attach; absent otherwise and on older ones. */
+  place?: ChimePlace;
 }
 
 const unitSchema = new Schema<ChimeUnit>(
@@ -60,6 +62,7 @@ const chimeCompositionSchema = new Schema<ChimeCompositionDoc>(
     hidden: { type: Boolean, required: true },
     createdAt: { type: String, required: true },
     creatorHash: String,
+    place: { type: new Schema<ChimePlace>({ city: String, region: String, country: String }, { _id: false, strict: true }), default: undefined },
   },
   { ...docOptions, collection: 'chime_compositions' },
 );
