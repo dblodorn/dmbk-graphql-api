@@ -19,7 +19,7 @@ import { ViewerRef } from './types/viewer.js';
 import { clearArenaProfile, setArenaProfile } from '../lib/arena/profile.js';
 import { saveComposition, setCompositionHidden } from '../lib/chime/repository.js';
 import { takeSave } from '../lib/chime/limits.js';
-import { ChimeCompositionEdgeRef, ChimeCompositionRef, ChimeUnitInputRef } from './types/chime.js';
+import { ChimeCompositionEdgeRef, ChimeCompositionRef, ChimePlaceInputRef, ChimeUnitInputRef } from './types/chime.js';
 import { deleteVoice, saveVoice, setVoiceHidden, updateVoice } from '../lib/vz/repository.js';
 import { takeWrite } from '../lib/vz/limits.js';
 import { VzVoiceEdgeRef, VzVoiceRef } from './types/vz.js';
@@ -442,6 +442,10 @@ builder.relayMutationField(
     inputFields: (t) => ({
       units: t.field({ type: [ChimeUnitInputRef], required: true, description: 'The chimes in page order, 1–16.' }),
       creatorKey: t.string({ description: `${VZ_KEY} Marks a newly created composition as that key's; a duplicate keeps its owner.` }),
+      place: t.field({
+        type: ChimePlaceInputRef,
+        description: 'An approximate place, sent only with the visitor\'s yes. Kept only on a newly created composition: a duplicate keeps its own place, or none.',
+      }),
     }),
   },
   {
@@ -451,7 +455,7 @@ builder.relayMutationField(
       // Only a client app's server saves, even while keyless requests still run as legacy.
       if (context.client === null) throw forbidden('Saving a composition requires a client API key.');
       takeSave(context.client, context.endUserIp);
-      return saveComposition(input.units, input.creatorKey);
+      return saveComposition(input.units, input.creatorKey, input.place);
     },
   },
   {
