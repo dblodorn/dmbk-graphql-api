@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Approximate place
-A save MAY carry `place`, an approximate location with three optional string parts: `city`, `region` (a state or province, typically an ISO 3166-2 subdivision code) and `country` (an ISO 3166-1 alpha-2 code). The API SHALL trim each part and drop empty ones, SHALL store `country` in capitals, and SHALL store no `place` when no part is left. A part longer than 64 characters, a `country` that is not two letters, or a field outside the three SHALL fail with `BAD_USER_INPUT` and store nothing. The place SHALL be stored only on a newly created composition (see "Duplicate saves"). On output, `ChimeComposition.place` SHALL be the stored place, with absent parts null, or null when the composition has none, including every composition stored before `place` existed. The API SHALL NOT derive a place itself or check that it is real: the client's server is trusted to send only a place its visitor agreed to.
+A save MAY carry `place`, an approximate location with three optional string parts, `city`, `region` (a state or province, typically an ISO 3166-2 subdivision code) and `country` (an ISO 3166-1 alpha-2 code), and an optional point, `latitude` (−90 to 90) and `longitude` (−180 to 180) in degrees, which SHALL be given together or not at all. The point SHALL be stored exactly as given, not rounded, so a small town keeps its own point. The API SHALL trim each part and drop empty ones, SHALL store `country` in capitals, and SHALL store no `place` when no part is left. A part longer than 64 characters, a `country` that is not two letters, a point out of range or missing one of its two numbers, or a field outside these five SHALL fail with `BAD_USER_INPUT` and store nothing. The place SHALL be stored only on a newly created composition (see "Duplicate saves"). On output, `ChimeComposition.place` SHALL be the stored place, with absent parts (and an absent point) null, or null when the composition has none, including every composition stored before `place` existed. The API SHALL NOT derive a place itself or check that it is real: the client's server is trusted to send only a place its visitor agreed to.
 
 #### Scenario: Save with a place
 - **WHEN** a save carries `place: { city: " Oakland ", region: "CA", country: "us" }`
@@ -11,14 +11,18 @@ A save MAY carry `place`, an approximate location with three optional string par
 
 #### Scenario: Country only
 - **WHEN** a save carries `place: { country: "US", city: "" }`
-- **THEN** it is stored and returned with `place: { city: null, region: null, country: "US" }`
+- **THEN** it is stored and returned with `place: { city: null, region: null, country: "US", latitude: null, longitude: null }`
 
 #### Scenario: Empty place
 - **WHEN** a save carries `place: { city: "  " }`
 - **THEN** the composition is stored with no place, and returned with `place: null`
 
+#### Scenario: A point, exactly
+- **WHEN** a save carries `place: { city: "Bolinas", region: "CA", country: "US", latitude: 37.90937, longitude: -122.68608 }`
+- **THEN** it is stored and returned with exactly those numbers
+
 #### Scenario: Malformed place
-- **WHEN** a save carries a 65-character city, or `country: "USA"`
+- **WHEN** a save carries a 65-character city, `country: "USA"`, `latitude: 91`, or a latitude without a longitude
 - **THEN** it fails with `BAD_USER_INPUT`, and nothing is stored
 
 #### Scenario: Older compositions
@@ -85,7 +89,7 @@ The collection SHALL carry a database-level schema validator, at strict level wi
 - **THEN** every document stored before it still validates, and none of them gains a `creatorHash`
 
 #### Scenario: Database refuses a malformed place
-- **WHEN** any client inserts a document whose `place` has a field other than `city`, `region` and `country`, a part longer than 64 characters, or a `country` that is not two capital letters
+- **WHEN** any client inserts a document whose `place` has a field other than `city`, `region`, `country`, `latitude` and `longitude`, a part longer than 64 characters, a `country` that is not two capital letters, a point out of range or not numbers, or only one of `latitude` and `longitude`
 - **THEN** MongoDB rejects the write
 
 #### Scenario: Place-less documents stay valid

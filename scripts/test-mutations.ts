@@ -1089,7 +1089,7 @@ async function arenaSuite(token: string): Promise<void> {
 
 const CHIME_UNIT_FIELDS = 'volume tubes wind decay cutoff resonance root scale voice channel midiMode notes x y rank patch';
 const SAVE_CHIME = `mutation($input: DmbkSoundSaveChimeCompositionInput!) { dmbkSoundSaveChimeComposition(input: $input) {
-  created chimeComposition { id title unitCount createdAt hidden place { city region country } units { ${CHIME_UNIT_FIELDS} } } chimeCompositionEdge { cursor node { id } } } }`;
+  created chimeComposition { id title unitCount createdAt hidden place { city region country latitude longitude } units { ${CHIME_UNIT_FIELDS} } } chimeCompositionEdge { cursor node { id } } } }`;
 const HIDE_CHIME = `mutation($input: DmbkSoundSetChimeCompositionHiddenInput!) { dmbkSoundSetChimeCompositionHidden(input: $input) { chimeComposition { id hidden } } }`;
 const LIST_CHIMES = `query($first: Int, $after: String) { dmbkSoundChimeCompositions(first: $first, after: $after) {
   edges { cursor node { id title } } pageInfo { hasNextPage endCursor } } }`;
@@ -1151,10 +1151,10 @@ async function chimeSuite(adminToken: string, memberToken: string): Promise<void
     // Approximate place: optional, normalized, kept only by the save that created the composition
     check('a save without a place: place null', c?.place === null, c?.place);
     const placed = (await save(chimeFixture(2), visitor(), {}, { city: ' Oakland ', region: 'CA', country: 'us' })).data?.dmbkSoundSaveChimeComposition;
-    const oakland = { city: 'Oakland', region: 'CA', country: 'US' };
+    const oakland = { city: 'Oakland', region: 'CA', country: 'US', latitude: null, longitude: null };
     check('place: trimmed, country capitalized', placed?.created === true && JSON.stringify(placed.chimeComposition.place) === JSON.stringify(oakland), placed?.chimeComposition.place);
     const countryOnly = (await save(chimeFixture(1), visitor(), {}, { country: 'US', city: '' })).data?.dmbkSoundSaveChimeComposition;
-    check('place: country only, empty parts null', JSON.stringify(countryOnly?.chimeComposition.place) === JSON.stringify({ city: null, region: null, country: 'US' }), countryOnly?.chimeComposition.place);
+    check('place: country only, empty parts null', JSON.stringify(countryOnly?.chimeComposition.place) === JSON.stringify({ city: null, region: null, country: 'US', latitude: null, longitude: null }), countryOnly?.chimeComposition.place);
     const blank = (await save(chimeFixture(1), visitor(), {}, { city: '  ' })).data?.dmbkSoundSaveChimeComposition;
     check('place: nothing left is no place', blank?.created === true && blank.chimeComposition.place === null, blank?.chimeComposition.place);
     const unplacedUnits = chimeFixture(2);
@@ -1168,7 +1168,11 @@ async function chimeSuite(adminToken: string, memberToken: string): Promise<void
     const noPlace = (await save(placedUnits)).data?.dmbkSoundSaveChimeComposition;
     check('a later save keeps the first place, with another place or none', otherPlace?.created === false && noPlace?.created === false &&
       JSON.stringify(otherPlace.chimeComposition.place) === JSON.stringify(oakland) && JSON.stringify(noPlace.chimeComposition.place) === JSON.stringify(oakland), { otherPlace, noPlace });
-    for (const [name, bad] of [['65-character city', { city: 'x'.repeat(65) }], ['three-letter country', { country: 'USA' }]] as const) {
+    const point = { city: 'Bolinas', region: 'CA', country: 'US', latitude: 37.90937, longitude: -122.68608 };
+    const pointed = (await save(chimeFixture(1), visitor(), {}, point)).data?.dmbkSoundSaveChimeComposition;
+    check('place: the point is kept exactly, not rounded', JSON.stringify(pointed?.chimeComposition.place) === JSON.stringify(point), pointed?.chimeComposition.place);
+    for (const [name, bad] of [['65-character city', { city: 'x'.repeat(65) }], ['three-letter country', { country: 'USA' }],
+      ['latitude without longitude', { city: 'Oakland', latitude: 37.8 }], ['latitude 91', { latitude: 91, longitude: 0 }]] as const) {
       const { data, errors } = await save(chimeFixture(1), visitor(), {}, bad);
       check(`place: ${name} → refused`, !data?.dmbkSoundSaveChimeComposition && codesOf(errors)[0] === 'BAD_USER_INPUT', errors);
     }

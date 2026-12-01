@@ -8,6 +8,7 @@ windchime is adding an opt-in location to SAVE (its change `composition-location
 
 - `DmbkSoundSaveChimeCompositionInput` gains an optional `place: ChimePlaceInput` (`city`, `region`, `country`, each an optional string).
 - `ChimeComposition` gains a nullable `place: ChimePlace` with the same three nullable fields.
+- A follow-up adds an optional point, `latitude` and `longitude`, from the same platform headers. It is stored exactly as given, so a map of compositions over time can be drawn later. Both are required together.
 - The place is checked: each part is trimmed and at most 64 characters, `country` is two letters (stored in capitals), and empty parts are dropped. A place with no parts left is stored as none. Anything else gives `BAD_USER_INPUT`.
 - The place is not part of the fingerprint. Saving identical units again returns the stored composition with its place unchanged, so a place can't be added, changed or removed by saving again.
 - The document and the collection validator allow an optional `place`. Documents stored before it stay valid.

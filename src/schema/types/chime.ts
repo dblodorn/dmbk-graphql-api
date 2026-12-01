@@ -106,6 +106,8 @@ const PLACE_PARTS = {
   city: `The city, at most ${PLACE_PART_MAX} characters.`,
   region: `The state or province, typically an ISO 3166-2 subdivision code (\`CA\`), at most ${PLACE_PART_MAX} characters.`,
   country: 'The ISO 3166-1 alpha-2 country code, in capitals (`US`).',
+  latitude: 'Degrees, −90–90: the hosting platform\'s point for the visitor\'s IP, as given (often the city or town center). With `longitude`, or neither.',
+  longitude: 'Degrees, −180–180, with `latitude`.',
 } as const;
 
 export const ChimePlaceRef = builder.objectRef<ChimePlace>('ChimePlace').implement({
@@ -114,6 +116,8 @@ export const ChimePlaceRef = builder.objectRef<ChimePlace>('ChimePlace').impleme
     city: t.string({ nullable: true, description: PLACE_PARTS.city, resolve: (p) => p.city ?? null }),
     region: t.string({ nullable: true, description: PLACE_PARTS.region, resolve: (p) => p.region ?? null }),
     country: t.string({ nullable: true, description: PLACE_PARTS.country, resolve: (p) => p.country ?? null }),
+    latitude: t.float({ nullable: true, description: PLACE_PARTS.latitude, resolve: (p) => p.latitude ?? null }),
+    longitude: t.float({ nullable: true, description: PLACE_PARTS.longitude, resolve: (p) => p.longitude ?? null }),
   }),
 });
 
@@ -123,6 +127,8 @@ export const ChimePlaceInputRef = builder.inputType('ChimePlaceInput', {
     city: t.string({ description: PLACE_PARTS.city }),
     region: t.string({ description: PLACE_PARTS.region }),
     country: t.string({ description: 'An ISO 3166-1 alpha-2 country code.' }),
+    latitude: t.float({ description: PLACE_PARTS.latitude }),
+    longitude: t.float({ description: PLACE_PARTS.longitude }),
   }),
 });
 
