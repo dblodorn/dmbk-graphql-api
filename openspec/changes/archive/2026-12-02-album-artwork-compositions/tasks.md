@@ -24,4 +24,4 @@
 ## 5. Docs and rollout
 
 - [x] 5.1 Update `CLAUDE.md` (env, databases table, indexes, an album-artwork section, scripts); verify it reads correctly
-- [ ] 5.2 Owner: grant `graphql-api` `readWrite` and `dbAdmin` on `dmbk-album-artwork` (keeping existing roles), run `npm run album-artwork:collection -- --apply`, and merge to deploy; verify `dmbkAlbumArtworkCompositions` answers on production for a signed-in client
+- [x] 5.2 Owner: grant `graphql-api` `readWrite` and `dbAdmin` on `dmbk-album-artwork` (keeping existing roles), run `npm run album-artwork:collection -- --apply`, and merge to deploy; verify `dmbkAlbumArtworkCompositions` answers on production for a signed-in client
