@@ -301,8 +301,11 @@ async function juno60Suite(): Promise<void> {
     await refused('data not 42 bytes (a DX7 voice)', save(dx7Voice('TEST WRONG')));
 
     const id = withArp?.juno60Voice.id;
-    const cleared = (await write(UPDATE_JUNO60, { id, data, creatorKey: A })).data?.dmbkSoundUpdateJuno60Voice?.juno60Voice;
-    check('update without arpeggio removes it', cleared?.arpeggio === null, cleared);
+    // the same bytes with no arpeggio would be the plain patch, which this key already has
+    await refused('update into the plain patch (same bytes, no arpeggio)', write(UPDATE_JUNO60, { id, data, creatorKey: A }));
+    const clearedRes = await write(UPDATE_JUNO60, { id, data: juno60Voice('TEST CLEARED'), creatorKey: A });
+    const cleared = clearedRes.data?.dmbkSoundUpdateJuno60Voice?.juno60Voice;
+    check('update without arpeggio removes it', cleared?.id === id && cleared.name === 'TEST CLEARED' && cleared.arpeggio === null, clearedRes);
     await refused('update by another key', write(UPDATE_JUNO60, { id, data, arpeggio: arp, creatorKey: B }), ['FORBIDDEN']);
     const del = (await write(DELETE_JUNO60, { id: plain?.juno60Voice.id, creatorKey: A })).data?.dmbkSoundDeleteJuno60Voice;
     check('delete by its key', del?.deletedJuno60VoiceId === plain?.juno60Voice.id, del);

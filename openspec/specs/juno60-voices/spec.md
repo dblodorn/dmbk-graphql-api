@@ -51,6 +51,14 @@ Juno-60 patches SHALL follow the VZ voices' rules for device-key ownership (stor
 duplicates per key, update, delete, admin hiding, the newest-first listing (`dmbkSoundJuno60Voices`, with `creatorKey`
 and `search` of at most 16 characters), and write budgets (their own, `JUNO60_WRITE_*`).
 
+#### Scenario: Another device tries to update
+- **WHEN** an update is sent for a saved patch with a device key other than the one that saved it
+- **THEN** it fails with `FORBIDDEN` and the patch is unchanged
+
+#### Scenario: Update into a duplicate
+- **WHEN** a key updates one of its patches to the same bytes and arpeggio as another patch it already has
+- **THEN** it fails with `BAD_USER_INPUT` and the patch is unchanged
+
 ### Requirement: Synth patch
 `Juno60Voice` SHALL implement `SynthPatch`. VZ voices, DX7 voices and Juno-60 patches SHALL each resolve as their own
 type (told apart by the length of `data`).
@@ -62,3 +70,7 @@ type (told apart by the length of `data`).
 ### Requirement: Factory patches
 `npm run juno60:import -- --apply <files.json>` SHALL save the patches of juno60 editor patch files under
 `JUNO60_IMPORT_KEY` through the same save path as the editor, so re-running saves nothing new.
+
+#### Scenario: Import run twice
+- **WHEN** `npm run juno60:import -- --apply` is run a second time with the same files
+- **THEN** it reports `Saved 0 new` and every patch as already there
