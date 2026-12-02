@@ -20,7 +20,9 @@
     "dx7:import": "tsx --env-file=.env scripts/dx7-import-syx.ts",
     "juno60:collection": "tsx --env-file=.env scripts/juno60-voices-collection.ts",
     "juno60:import": "tsx --env-file=.env scripts/juno60-import.ts",
-    "api-client": "tsx --env-file=.env scripts/api-clients.ts"
+    "api-client": "tsx --env-file=.env scripts/api-clients.ts",
+    "album-artwork:collection": "tsx --env-file=.env scripts/album-artwork-compositions-collection.ts",
+    "album-artwork:schema-pull": "tsx scripts/pull-composition-schema.ts"
   },
   "keywords": [],
   "author": "",
@@ -32,6 +34,7 @@
     "@pothos/core": "^4.15.1",
     "@pothos/plugin-relay": "^4.8.1",
     "@pothos/plugin-scope-auth": "^4.2.1",
+    "ajv": "^8.20.0",
     "better-auth": "^1.7.12",
     "dataloader": "^2.2.3",
     "graphql": "^16.14.2",

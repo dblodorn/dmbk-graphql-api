@@ -42,6 +42,28 @@ export function presignUpload(key: string, contentType: string): Promise<string>
   );
 }
 
+/** A presigned GET URL for one private object. */
+export function presignDownload(key: string, expiresIn: number): Promise<string> {
+  return getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn });
+}
+
+/**
+ * A presigned PUT URL for exactly one key and content type, private. Like
+ * `presignUpload`, but for objects other than photo originals.
+ */
+export function presignPut(key: string, contentType: string, expiresIn = UPLOAD_URL_TTL_SECONDS): Promise<string> {
+  return getSignedUrl(client, new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: contentType, ACL: 'private' }), {
+    expiresIn,
+  });
+}
+
+/** The first `bytes` bytes of an object (for sniffing its format). Throws if the key does not exist. */
+export async function getObjectHead(key: string, bytes: number): Promise<Buffer> {
+  const res = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key, Range: `bytes=0-${bytes - 1}` }));
+  if (!res.Body) throw new Error(`Empty body for key: ${key}`);
+  return Buffer.from(await res.Body.transformToByteArray());
+}
+
 export async function putObject(
   key: string,
   body: Buffer | Uint8Array,

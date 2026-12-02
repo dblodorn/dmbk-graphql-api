@@ -32,3 +32,7 @@ export function loraDb(): Connection {
 export function soundDb(): Connection {
   return mongoose.connection.useDb(env.soundDbName, { useCache: true });
 }
+
+export function albumArtworkDb(): Connection {
+  return mongoose.connection.useDb(env.albumArtworkDbName, { useCache: true });
+}

@@ -323,10 +323,11 @@ async function cleanup(): Promise<void> {
     const voices = await deleteVzFixtures();
     const dx7Voices = await deleteDx7Fixtures();
     const juno60Voices = await deleteJuno60Fixtures();
+    const compositions = await deleteAlbumArtworkFixtures();
     console.log(
       `Deleted ${trainings.deletedCount} fixture training(s), ${images.deletedCount} fixture image(s), ` +
         `${photos} upload fixture photo(s), ${chimes} fixture composition(s), ${voices} fixture VZ voice(s), ` +
-        `${dx7Voices} fixture DX7 voice(s), ${juno60Voices} fixture Juno-60 patch(es), ` +
+        `${dx7Voices} fixture DX7 voice(s), ${juno60Voices} fixture Juno-60 patch(es), ${compositions} fixture album-artwork composition(s), ` +
         `${accounts} test account(s), ${keys} test API key(s).`,
     );
   });
@@ -1445,6 +1446,147 @@ async function dx7Suite(adminToken: string, memberToken: string): Promise<void> 
   }
 }
 
+// ---------------------------------------------------------------------------
+// Album-artwork compositions: owner-only saves, the scene going client → Space through presigned URLs.
+
+const AA_FIXTURE_NAME = 'graphql-api-test composition';
+const AA_RESERVE = `mutation($input: DmbkAlbumArtworkReserveCompositionSaveInput!) {
+  dmbkAlbumArtworkReserveCompositionSave(input: $input) { compositionId revision sceneUploadUrl thumbnailUploadUrl } }`;
+const AA_FINALIZE = `mutation($input: DmbkAlbumArtworkFinalizeCompositionSaveInput!) {
+  dmbkAlbumArtworkFinalizeCompositionSave(input: $input) { composition { id name schemaVersion byteSize summary sceneUrl thumbnailUrl updatedAt } } }`;
+const AA_RENAME = `mutation($input: DmbkAlbumArtworkRenameCompositionInput!) { dmbkAlbumArtworkRenameComposition(input: $input) { composition { id name } } }`;
+const AA_DELETE = `mutation($input: DmbkAlbumArtworkDeleteCompositionInput!) { dmbkAlbumArtworkDeleteComposition(input: $input) { deletedId } }`;
+const AA_LIST = `{ dmbkAlbumArtworkCompositions(first: 100) { edges { node { id name } } } }`;
+const AA_NODE = `query($id: ID!) { node(id: $id) { id ... on AlbumArtworkComposition { name sceneUrl } } }`;
+
+/** A minimal valid composition document (the editor's schema v1), its text marking which save it is. */
+function aaDocument(text: string, name = AA_FIXTURE_NAME) {
+  return {
+    schemaVersion: 1,
+    name,
+    canvasData: { background: '#ffffff', objects: [{ type: 'Textbox', text }] },
+    summary: {
+      artboard: { width: 1000, height: 1000 },
+      background: '#ffffff',
+      layerCount: 1,
+      fonts: ['Times New Roman'],
+      layers: [{
+        kind: 'text', type: 'Textbox', hidden: false, locked: false, bounds: { left: 0, top: 0, width: 0, height: 0 },
+        angle: 0, opacity: 1, colors: ['rgb(0,0,0)'], effects: {},
+        text: { content: text, fontFamily: 'Times New Roman', fontSize: 40, fontWeight: 'normal', fontStyle: 'normal', textAlign: 'left' },
+      }],
+    },
+  };
+}
+
+async function deleteAlbumArtworkFixtures(): Promise<number> {
+  const { AlbumArtworkCompositionModel } = await import('../src/models/album-artwork.js');
+  const { deleteObject } = await import('../src/lib/spaces/client.js');
+  const { sceneKey, thumbnailKey } = await import('../src/lib/album-artwork/shape.js');
+  const docs = await AlbumArtworkCompositionModel.find({ name: new RegExp(`^${AA_FIXTURE_NAME}`) }).lean();
+  for (const d of docs) {
+    const keys = [d.sceneKey, d.thumbnailKey, ...(d.pendingRevision && d.pendingThumbnailType ? [sceneKey(d._id, d.pendingRevision), thumbnailKey(d._id, d.pendingRevision, d.pendingThumbnailType)] : [])];
+    await Promise.all(keys.filter((k): k is string => Boolean(k)).map((k) => deleteObject(k)));
+  }
+  return (await AlbumArtworkCompositionModel.deleteMany({ _id: { $in: docs.map((d) => d._id) } })).deletedCount;
+}
+
+/** Reserve, PUT the scene and a WebP thumbnail, and return what the reserve gave. */
+async function aaUpload(token: string, scene: unknown, input: Record<string, unknown> = {}, thumbnail?: Buffer, thumbnailType = 'image/webp') {
+  const sharp = (await import('sharp')).default;
+  const thumb = thumbnail ?? (await sharp({ create: { width: 16, height: 16, channels: 3, background: '#000' } }).webp().toBuffer());
+  const body = Buffer.from(JSON.stringify(scene));
+  const reserved = (
+    await ok(AA_RESERVE, { input: { name: AA_FIXTURE_NAME, byteSize: body.byteLength, thumbnailByteSize: thumb.byteLength, ...input } }, token)
+  ).dmbkAlbumArtworkReserveCompositionSave;
+  for (const [url, bytes, type] of [[reserved.sceneUploadUrl, body, 'application/json'], [reserved.thumbnailUploadUrl, thumb, thumbnailType]] as const) {
+    const put = await fetch(url, { method: 'PUT', body: new Uint8Array(bytes), headers: { 'content-type': type } });
+    if (!put.ok) throw new Error(`PUT failed: ${put.status} ${await put.text()}`);
+  }
+  return reserved as { compositionId: string; revision: string };
+}
+
+async function albumArtworkSuite(ownerToken: string, otherToken: string): Promise<void> {
+  console.log('\nAlbum-artwork compositions');
+  const { headObject } = await import('../src/lib/spaces/client.js');
+  const { AlbumArtworkCompositionModel } = await import('../src/models/album-artwork.js');
+  const finalize = (token: string, r: { compositionId: string; revision: string }) =>
+    gql(AA_FINALIZE, { input: { id: r.compositionId, revision: r.revision } }, token);
+
+  try {
+    await expectRefused('list anonymous', AA_LIST, {}, undefined, ['UNAUTHENTICATED', 'FORBIDDEN']);
+    await expectRefused('reserve anonymous', AA_RESERVE, { input: { name: 'x', byteSize: 10, thumbnailByteSize: 10 } }, undefined, ['UNAUTHENTICATED', 'FORBIDDEN']);
+    await expectRefused('reserve over 25 MB', AA_RESERVE, { input: { name: 'x', byteSize: 25 * 1024 * 1024 + 1, thumbnailByteSize: 10 } }, ownerToken, ['BAD_USER_INPUT']);
+    await expectRefused('reserve empty name', AA_RESERVE, { input: { name: '  ', byteSize: 10, thumbnailByteSize: 10 } }, ownerToken, ['BAD_USER_INPUT']);
+
+    // Save as…: reserve → PUT → finalize.
+    const first = await aaUpload(ownerToken, aaDocument('FIRST'));
+    const saved = (await finalize(ownerToken, first)).data?.dmbkAlbumArtworkFinalizeCompositionSave?.composition;
+    check('finalize returns the ready composition', saved?.name === AA_FIXTURE_NAME && saved?.schemaVersion === 1, saved);
+    check('summary is stored', JSON.parse(saved?.summary ?? '{}').layerCount === 1);
+    const scene = await (await fetch(saved.sceneUrl)).json();
+    check('sceneUrl serves the uploaded scene', scene?.canvasData?.objects?.[0]?.text === 'FIRST', scene);
+    check('thumbnailUrl serves the WebP', (await fetch(saved.thumbnailUrl)).headers.get('content-type') === 'image/webp');
+    check('listed for the owner', (await ok(AA_LIST, {}, ownerToken)).dmbkAlbumArtworkCompositions.edges.some((e: any) => e.node.id === saved.id));
+
+    // Owner-only.
+    check('not listed for another account', !(await ok(AA_LIST, {}, otherToken)).dmbkAlbumArtworkCompositions.edges.some((e: any) => e.node.id === saved.id));
+    check('node null for another account', (await ok(AA_NODE, { id: saved.id }, otherToken)).node === null);
+    check('node null anonymously', (await ok(AA_NODE, { id: saved.id })).node === null);
+    await expectRefused('rename by another account', AA_RENAME, { input: { id: saved.id, name: 'x' } }, otherToken, ['NOT_FOUND']);
+    await expectRefused('delete by another account', AA_DELETE, { input: { id: saved.id } }, otherToken, ['NOT_FOUND']);
+    await expectRefused('reserve on another account’s', AA_RESERVE, { input: { id: saved.id, name: 'x', byteSize: 10, thumbnailByteSize: 10 } }, otherToken, ['NOT_FOUND']);
+
+    // An invalid scene keeps the last good save.
+    const invalid = await aaUpload(ownerToken, { ...aaDocument('BAD'), canvasData: { objects: [{ type: 'Group' }] } }, { id: saved.id });
+    const refused = await finalize(ownerToken, invalid);
+    check('invalid scene refused', refused.errors?.[0]?.extensions?.code === 'BAD_USER_INPUT', refused.errors);
+    const kept = (await ok(AA_NODE, { id: saved.id }, ownerToken)).node;
+    check('still serves the previous scene', (await (await fetch(kept.sceneUrl)).json())?.canvasData?.objects?.[0]?.text === 'FIRST');
+    check('refused revision objects deleted', (await headObject(`album-artwork/compositions/${localId(saved.id)}/${invalid.revision}.json`)) === null);
+
+    // Superseded: only the latest reserve can be finalized.
+    const older = await aaUpload(ownerToken, aaDocument('OLDER'), { id: saved.id });
+    const newer = await aaUpload(ownerToken, aaDocument('NEWER', `${AA_FIXTURE_NAME} renamed by save`), { id: saved.id });
+    check('superseded revision refused', (await finalize(ownerToken, older)).errors?.[0]?.extensions?.code === 'BAD_USER_INPUT');
+    const updated = (await finalize(ownerToken, newer)).data?.dmbkAlbumArtworkFinalizeCompositionSave?.composition;
+    check('latest revision finalized, name from the scene', updated?.name === `${AA_FIXTURE_NAME} renamed by save` && updated?.updatedAt > saved.updatedAt, updated);
+    check('previous revision objects deleted', (await headObject(`album-artwork/compositions/${localId(saved.id)}/${first.revision}.json`)) === null);
+
+    // A new composition whose upload never arrived is deleted.
+    const sharp = (await import('sharp')).default;
+    const thumb = await sharp({ create: { width: 4, height: 4, channels: 3, background: '#000' } }).webp().toBuffer();
+    const empty = (await ok(AA_RESERVE, { input: { name: AA_FIXTURE_NAME, byteSize: 10, thumbnailByteSize: thumb.byteLength } }, ownerToken)).dmbkAlbumArtworkReserveCompositionSave;
+    check('finalize before upload refused', (await finalize(ownerToken, empty)).errors?.[0]?.extensions?.code === 'BAD_USER_INPUT');
+    check('never-uploaded composition deleted', (await AlbumArtworkCompositionModel.countDocuments({ _id: localId(empty.compositionId) })) === 0);
+
+    // A thumbnail whose bytes aren't the declared type is refused; a JPEG declared as one is fine.
+    const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: '#000' } }).png().toBuffer();
+    const notWebp = await aaUpload(ownerToken, aaDocument('PNG'), { id: saved.id }, png);
+    check('PNG declared as WebP refused', (await finalize(ownerToken, notWebp)).errors?.[0]?.extensions?.code === 'BAD_USER_INPUT');
+    await expectRefused('reserve thumbnailType image/png', AA_RESERVE, { input: { name: 'x', byteSize: 10, thumbnailByteSize: 10, thumbnailType: 'image/png' } }, ownerToken, ['BAD_USER_INPUT']);
+    const jpeg = await sharp({ create: { width: 4, height: 4, channels: 3, background: '#000' } }).jpeg().toBuffer();
+    const asJpeg = await aaUpload(ownerToken, aaDocument('JPEG'), { id: saved.id, thumbnailType: 'image/jpeg' }, jpeg, 'image/jpeg');
+    check('JPEG thumbnail accepted', !(await finalize(ownerToken, asJpeg)).errors?.length);
+
+    // Newest updated first; rename.
+    const second = await aaUpload(ownerToken, aaDocument('SECOND', `${AA_FIXTURE_NAME} 2`));
+    const secondSaved = (await finalize(ownerToken, second)).data?.dmbkAlbumArtworkFinalizeCompositionSave?.composition;
+    const renamed = (await ok(AA_RENAME, { input: { id: saved.id, name: `${AA_FIXTURE_NAME} renamed` } }, ownerToken)).dmbkAlbumArtworkRenameComposition.composition;
+    check('rename sets the name', renamed.name === `${AA_FIXTURE_NAME} renamed`);
+    const order = (await ok(AA_LIST, {}, ownerToken)).dmbkAlbumArtworkCompositions.edges.map((e: any) => e.node.id);
+    check('newest updated first', order.indexOf(saved.id) < order.indexOf(secondSaved.id), order);
+
+    // Delete removes the record and its objects.
+    const keys = await AlbumArtworkCompositionModel.findById(localId(saved.id)).lean();
+    check('delete returns the id', (await ok(AA_DELETE, { input: { id: saved.id } }, ownerToken)).dmbkAlbumArtworkDeleteComposition.deletedId === saved.id);
+    check('deleted: node null', (await ok(AA_NODE, { id: saved.id }, ownerToken)).node === null);
+    check('deleted: objects removed', (await headObject(keys!.sceneKey!)) === null && (await headObject(keys!.thumbnailKey!)) === null);
+  } finally {
+    await deleteAlbumArtworkFixtures().catch((e) => console.error('  ! album-artwork fixture cleanup failed (run --cleanup):', e));
+  }
+}
+
 async function main(): Promise<void> {
   if (process.argv.includes('--setup')) return setup();
 
@@ -1509,6 +1651,7 @@ async function main(): Promise<void> {
     await vzSuite(admin.token, accounts[MEMBER_EMAIL].token);
     await dx7Suite(admin.token, accounts[MEMBER_EMAIL].token);
     await juno60Suite();
+    await albumArtworkSuite(admin.token, accounts[MEMBER_EMAIL].token);
     const stub = await startArenaStub();
     try {
       await arenaSuite(accounts[MEMBER_EMAIL].token);
