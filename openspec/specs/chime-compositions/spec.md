@@ -6,7 +6,7 @@ How compositions made in windchime (the Chime player at chime.dmbk.io) are saved
 ## Requirements
 
 ### Requirement: Composition storage
-Compositions SHALL be stored in the `chime_compositions` collection of the `dmbk-sound` database, and this API SHALL be the collection's owner and only writer. Each document SHALL hold exactly these fields: `_id` (a 24-character lowercase hex string assigned by the API), `schemaVersion` (1), `title`, `units` (1–16 unit objects, in page order), `fingerprint` (64 lowercase hex characters), `hidden` (boolean), and `createdAt` (ISO-8601 string), and MAY hold `creatorHash` (64 lowercase hex characters; see "Device key ownership"). Each unit object SHALL hold exactly:
+Compositions SHALL be stored in the `chime_compositions` collection of the `dmbk-sound` database, and this API SHALL be the collection's owner and only writer. Each document SHALL hold exactly these fields: `_id` (a 24-character lowercase hex string assigned by the API), `schemaVersion` (1), `title`, `units` (1–16 unit objects, in page order), `fingerprint` (64 lowercase hex characters), `hidden` (boolean), and `createdAt` (ISO-8601 string), and MAY hold `creatorHash` (64 lowercase hex characters; see "Device key ownership") and `place` (see "Approximate place"). Each unit object SHALL hold exactly:
 - `volume`: integer 0–100 (percent)
 - `tubes`: integer 2–8
 - `wind`: integer 0–100 (percent)
@@ -28,7 +28,7 @@ A unit object MAY also hold `patch` and `instrument`.
 
 `instrument` is either `"chime"` (the tube chime) or `"furin"` (the furin bell). Every unit the API saves SHALL hold it. A stored unit without it SHALL be read as `"chime"`. A furin unit still holds `tubes` and `scale`, which windchime keeps for when the unit switches back to a tube chime.
 
-The collection SHALL carry a database-level schema validator, at strict level with the error action. It SHALL enforce these types, ranges, required fields and the absence of any other field. `instrument`, `patch` and the document's `creatorHash` are allowed but not required, so documents stored before them stay valid. The database therefore SHALL refuse a non-conforming insert or update from any writer.
+The collection SHALL carry a database-level schema validator, at strict level with the error action. It SHALL enforce these types, ranges, required fields and the absence of any other field. `instrument`, `patch` and the document's `creatorHash` and `place` are allowed but not required, so documents stored before them stay valid. The database therefore SHALL refuse a non-conforming insert or update from any writer.
 
 #### Scenario: Database refuses an extra field
 - **WHEN** any client inserts a document into `chime_compositions` with a field not listed above, or with a unit missing `scale`
@@ -62,6 +62,14 @@ The collection SHALL carry a database-level schema validator, at strict level wi
 - **WHEN** the validator with `creatorHash` is applied to the collection
 - **THEN** every document stored before it still validates, and none of them gains a `creatorHash`
 
+#### Scenario: Database refuses a malformed place
+- **WHEN** any client inserts a document whose `place` has a field other than `city`, `region`, `country`, `latitude` and `longitude`, a part longer than 64 characters, a `country` that is not two capital letters, a point out of range or not numbers, or only one of `latitude` and `longitude`
+- **THEN** MongoDB rejects the write
+
+#### Scenario: Place-less documents stay valid
+- **WHEN** the validator with `place` is applied to the collection
+- **THEN** every document stored before it still validates, and none of them gains a `place`
+
 ### Requirement: Voice and scale catalog
 The API SHALL hold a catalog of windchime's scale names and voice ids, each voice with a display name. The catalog SHALL include windchime's built-in FURIN voice, `v6`, and its external-synth voices, whose ids are `x:` followed by the synth's id (the engine package name without `@dblodorn/` and `-engine`), starting with `x:casio-vz`, displayed as `CASIO VZ-10M`. The catalog SHALL only grow at the end, matching windchime's rule that scales and presets travel as indices, so every stored composition stays valid. A save SHALL be refused when a unit's `scale` is not in the catalog, or its `voice` is neither null nor in the catalog.
 
@@ -86,7 +94,7 @@ The API SHALL hold a catalog of windchime's scale names and voice ids, each voic
 - **THEN** it fails with `BAD_USER_INPUT`, and nothing is stored
 
 ### Requirement: Anonymous save
-`dmbkSoundSaveChimeComposition` SHALL save a composition without a session and SHALL record no account, email, session, IP address or client name with it. Its input SHALL be the units only. Every field SHALL be required except three:
+`dmbkSoundSaveChimeComposition` SHALL save a composition without a session and SHALL record no account, email, session, IP address or client name with it. Its input SHALL be the units, optionally with a device key (see "Device key ownership") and an approximate place (see "Approximate place"). Every field SHALL be required except three:
 - `voice`: an omitted value means the default voice (null).
 - `instrument` (`CHIME` or `FURIN`): an omitted value means `CHIME`.
 - `patch`: allowed only on a unit whose voice is an external synth, where an omitted value means null (the synth's INIT patch). A patch on any other unit, or a patch that is not 24 lowercase hex characters, SHALL fail with `BAD_USER_INPUT`. The API SHALL NOT check that the patch exists in the synth's library.
@@ -97,7 +105,7 @@ Any field outside the unit shape SHALL be refused. A save that breaks any rule o
 
 #### Scenario: Save from windchime
 - **WHEN** windchime's server, with its key, saves a valid two-unit composition on a visitor's behalf
-- **THEN** the response holds a `ChimeComposition` with a global ID, a generated title, the two units as given and `created: true`, and the document carries no account or IP
+- **THEN** the response holds a `ChimeComposition` with a global ID, a generated title, the two units as given and `created: true`, and the document carries no account, IP or place
 
 #### Scenario: Save without an instrument
 - **WHEN** a client that predates the instrument field saves units without `instrument`
@@ -132,7 +140,7 @@ Any field outside the unit shape SHALL be refused. A save that breaks any rule o
 - **THEN** it fails with `BAD_USER_INPUT`, and nothing is stored
 
 ### Requirement: Duplicate saves
-The fingerprint SHALL be a hash of the composition's units in a canonical form, so two saves of identical units produce the same fingerprint. A tube-chime unit SHALL contribute exactly what it did before `instrument` existed, so every stored composition keeps its fingerprint. A furin unit SHALL hash differently from a tube-chime unit with the same other values. An external-synth unit's `patch` SHALL be part of its hash, so units differing only in patch (or INIT versus a shared patch) hash differently, and units that are not external synths SHALL contribute exactly what they did before `patch` existed. At most one composition SHALL exist per fingerprint. Saving units identical to a stored composition SHALL return that composition with `created: false` and store nothing new. This SHALL hold even when the stored one is hidden: a hidden composition is not re-listed by saving it again.
+The fingerprint SHALL be a hash of the composition's units in a canonical form, so two saves of identical units produce the same fingerprint. A tube-chime unit SHALL contribute exactly what it did before `instrument` existed, so every stored composition keeps its fingerprint. A furin unit SHALL hash differently from a tube-chime unit with the same other values. An external-synth unit's `patch` SHALL be part of its hash, so units differing only in patch (or INIT versus a shared patch) hash differently, and units that are not external synths SHALL contribute exactly what they did before `patch` existed. The place SHALL NOT be part of the fingerprint. At most one composition SHALL exist per fingerprint. Saving units identical to a stored composition SHALL return that composition with `created: false` and store nothing new; the stored composition's place (or its absence) SHALL be returned unchanged. This SHALL hold even when the stored one is hidden: a hidden composition is not re-listed by saving it again.
 
 #### Scenario: Same composition twice
 - **WHEN** the same units are saved twice
@@ -157,6 +165,14 @@ The fingerprint SHALL be a hash of the composition's units in a canonical form, 
 #### Scenario: Stored fingerprints unchanged
 - **WHEN** the fingerprint of every composition stored before `patch` existed is computed again
 - **THEN** each equals its stored fingerprint
+
+#### Scenario: Place added on a later save
+- **WHEN** units are saved without a place, then saved again unchanged with a place
+- **THEN** the second save returns the stored composition with `created: false` and `place: null`
+
+#### Scenario: Different place on a later save
+- **WHEN** units are saved with the place OAKLAND, CA, US, then saved again unchanged with another place or none
+- **THEN** the stored composition is returned with OAKLAND, CA, US
 
 ### Requirement: Generated title
 The API SHALL generate each composition's title from its units. Client input SHALL never supply any of it. A title SHALL be at most 40 characters, in upper case, and made only from:
@@ -248,3 +264,30 @@ A save MAY carry a `creatorKey`: the saving browser's device key, 43 base64url c
 #### Scenario: Fingerprints unchanged
 - **WHEN** the fingerprint of a composition saved with a key is computed
 - **THEN** it equals the fingerprint of the same units saved without one
+
+### Requirement: Approximate place
+A save MAY carry `place`, an approximate location with three optional string parts, `city`, `region` (a state or province, typically an ISO 3166-2 subdivision code) and `country` (an ISO 3166-1 alpha-2 code), and an optional point, `latitude` (−90 to 90) and `longitude` (−180 to 180) in degrees, which SHALL be given together or not at all. The point SHALL be stored exactly as given, not rounded, so a small town keeps its own point. The API SHALL trim each part and drop empty ones, SHALL store `country` in capitals, and SHALL store no `place` when no part is left. A part longer than 64 characters, a `country` that is not two letters, a point out of range or missing one of its two numbers, or a field outside these five SHALL fail with `BAD_USER_INPUT` and store nothing. The place SHALL be stored only on a newly created composition (see "Duplicate saves"). On output, `ChimeComposition.place` SHALL be the stored place, with absent parts (and an absent point) null, or null when the composition has none, including every composition stored before `place` existed. The API SHALL NOT derive a place itself or check that it is real: the client's server is trusted to send only a place its visitor agreed to.
+
+#### Scenario: Save with a place
+- **WHEN** a save carries `place: { city: " Oakland ", region: "CA", country: "us" }`
+- **THEN** the composition is stored and returned with `place: { city: "Oakland", region: "CA", country: "US" }`
+
+#### Scenario: Country only
+- **WHEN** a save carries `place: { country: "US", city: "" }`
+- **THEN** it is stored and returned with `place: { city: null, region: null, country: "US", latitude: null, longitude: null }`
+
+#### Scenario: Empty place
+- **WHEN** a save carries `place: { city: "  " }`
+- **THEN** the composition is stored with no place, and returned with `place: null`
+
+#### Scenario: A point, exactly
+- **WHEN** a save carries `place: { city: "Bolinas", region: "CA", country: "US", latitude: 37.90937, longitude: -122.68608 }`
+- **THEN** it is stored and returned with exactly those numbers
+
+#### Scenario: Malformed place
+- **WHEN** a save carries a 65-character city, `country: "USA"`, `latitude: 91`, or a latitude without a longitude
+- **THEN** it fails with `BAD_USER_INPUT`, and nothing is stored
+
+#### Scenario: Older compositions
+- **WHEN** a composition stored before `place` existed is listed or loaded
+- **THEN** it is returned with `place: null`
