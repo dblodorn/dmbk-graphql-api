@@ -12,6 +12,7 @@ import { Dx7VoiceNotFoundError } from './lib/dx7/repository.js';
 import { Dx7BankNotFoundError } from './lib/dx7/banks.js';
 import { Juno60VoiceNotFoundError } from './lib/juno60/repository.js';
 import { VoiceWriteRateLimitedError } from './lib/synth-voices/limits.js';
+import { AlbumArtworkCompositionNotFoundError } from './lib/album-artwork/repository.js';
 
 /**
  * Domain errors a caller can act on, mapped to GraphQL error codes in one
@@ -35,6 +36,7 @@ const CODES: [new (...args: never[]) => Error, string][] = [
   [Dx7BankNotFoundError, 'NOT_FOUND'],
   [Juno60VoiceNotFoundError, 'NOT_FOUND'],
   [VoiceWriteRateLimitedError, 'RATE_LIMITED'],
+  [AlbumArtworkCompositionNotFoundError, 'NOT_FOUND'],
 ];
 
 export function forbidden(message: string): GraphQLError {

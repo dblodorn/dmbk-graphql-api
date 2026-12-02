@@ -19,6 +19,8 @@ import { Dx7BankRef, Dx7VoiceRef } from './types/dx7.js';
 import { listVisibleBanks as listVisibleDx7Banks } from '../lib/dx7/banks.js';
 import { listVisibleVoices as listVisibleJuno60Voices } from '../lib/juno60/repository.js';
 import { Juno60VoiceRef } from './types/juno60.js';
+import { compositionCursor, listOwned as listOwnedAlbumArtworkCompositions } from '../lib/album-artwork/repository.js';
+import { AlbumArtworkCompositionRef } from './types/album-artwork.js';
 
 builder.queryType({});
 
@@ -160,5 +162,26 @@ builder.queryField('arenaChannel', (t) =>
     description: 'A public or closed Are.na channel by slug, or null when it is private or does not exist.',
     args: { slug: t.arg.string({ required: true }) },
     resolve: (_root, args) => getChannel(args.slug.trim()),
+  }),
+);
+
+builder.queryField('dmbkAlbumArtworkCompositions', (t) =>
+  t.connection({
+    type: AlbumArtworkCompositionRef,
+    description: "The signed-in account's compositions saved from the album-artwork editor, newest updated first.",
+    authScopes: { signedIn: true },
+    resolve: async (_root, args, context) => {
+      const page = await listOwnedAlbumArtworkCompositions(context.viewer!, args);
+      const edges = page.nodes.map((node) => ({ cursor: compositionCursor(node), node }));
+      return {
+        edges,
+        pageInfo: {
+          hasNextPage: page.hasNextPage,
+          hasPreviousPage: false,
+          startCursor: edges[0]?.cursor ?? null,
+          endCursor: edges[edges.length - 1]?.cursor ?? null,
+        },
+      };
+    },
   }),
 );

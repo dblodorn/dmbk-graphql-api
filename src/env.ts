@@ -109,6 +109,8 @@ export const env = {
    * API owns `chime_compositions` and `vz_voices`.
    */
   soundDbName: process.env.SOUND_DB_NAME || 'dmbk-sound',
+  /** This API owns it: compositions saved from the album-artwork editor (`lib/album-artwork/`). */
+  albumArtworkDbName: process.env.ALBUM_ARTWORK_DB_NAME || 'dmbk-album-artwork',
 
   /** Photos store storage keys; public URLs are this base + key. No trailing slash. */
   cdnUrl: required('DO_SPACES_CDN_URL').replace(/\/+$/, ''),

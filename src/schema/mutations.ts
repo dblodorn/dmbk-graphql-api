@@ -33,6 +33,10 @@ import { Juno60ArpeggioInputRef, Juno60VoiceEdgeRef, Juno60VoiceRef } from './ty
 import { checkArpeggio, type Arpeggio } from '../lib/juno60/arpeggio.js';
 import { InvalidInputError } from '../lib/cursor.js';
 import { decodeGlobalID } from '@pothos/plugin-relay';
+import { deleteComposition as deleteAlbumArtworkComposition, finalizeSave, reserveSave } from '../lib/album-artwork/save.js';
+import { rename as renameAlbumArtworkComposition } from '../lib/album-artwork/repository.js';
+import { MAX_SCENE_BYTES, MAX_THUMBNAIL_BYTES, NAME_MAX } from '../lib/album-artwork/shape.js';
+import { AlbumArtworkCompositionEdgeRef, AlbumArtworkCompositionRef } from './types/album-artwork.js';
 
 /*
  * Every mutation here is a Relay input-object mutation: one `input` argument,
@@ -903,6 +907,115 @@ builder.relayMutationField(
   {
     outputFields: (t) => ({
       juno60Voice: t.field({ type: Juno60VoiceRef, resolve: (payload) => payload.voice }),
+    }),
+  },
+);
+
+// Album-artwork compositions (openspec/specs/album-artwork-compositions): owner-only, the scene bytes go
+// client → Space through the presigned URLs, never through this API.
+
+builder.relayMutationField(
+  'dmbkAlbumArtworkReserveCompositionSave',
+  {
+    inputFields: (t) => ({
+      id: t.globalID({
+        for: AlbumArtworkCompositionRef,
+        description: 'A composition you own, to save a new revision of it (Save). Omit to create a new one (Save as…).',
+      }),
+      name: t.string({ required: true, description: `1–${NAME_MAX} characters; names a new composition until finalize reads the scene's own.` }),
+      byteSize: t.int({ required: true, description: `Size of the scene JSON in bytes; at most ${MAX_SCENE_BYTES}.` }),
+      thumbnailByteSize: t.int({ required: true, description: `Size of the thumbnail in bytes; at most ${MAX_THUMBNAIL_BYTES}.` }),
+      thumbnailType: t.string({ description: 'image/webp (the default) or image/jpeg, for browsers that cannot encode WebP.' }),
+    }),
+  },
+  {
+    authScopes: { signedIn: true },
+    resolve: (_root, { input }, context) =>
+      reserveSave(context.viewer!, {
+        id: input.id?.id,
+        name: input.name,
+        byteSize: input.byteSize,
+        thumbnailByteSize: input.thumbnailByteSize,
+        thumbnailType: input.thumbnailType,
+      }),
+  },
+  {
+    outputFields: (t) => ({
+      compositionId: t.globalID({ description: 'The composition this revision belongs to.', resolve: (p) => ({ type: 'AlbumArtworkComposition', id: p.composition._id }) }),
+      revision: t.string({ description: 'Pass to `dmbkAlbumArtworkFinalizeCompositionSave`.', resolve: (p) => p.revision }),
+      sceneUploadUrl: t.string({
+        description: 'PUT the composition document here with Content-Type application/json. Expires after 15 minutes.',
+        resolve: (p) => p.sceneUploadUrl,
+      }),
+      thumbnailUploadUrl: t.string({
+        description: 'PUT the thumbnail here with its Content-Type (the reserved thumbnailType). Expires after 15 minutes.',
+        resolve: (p) => p.thumbnailUploadUrl,
+      }),
+    }),
+  },
+);
+
+builder.relayMutationField(
+  'dmbkAlbumArtworkFinalizeCompositionSave',
+  {
+    inputFields: (t) => ({
+      id: t.globalID({ required: true, for: AlbumArtworkCompositionRef }),
+      revision: t.string({ required: true, description: 'The revision the reserve returned.' }),
+    }),
+  },
+  {
+    authScopes: { signedIn: true },
+    resolve: async (_root, { input }, context) => ({
+      composition: await finalizeSave(context.viewer!, { id: input.id.id, revision: input.revision }),
+    }),
+  },
+  {
+    outputFields: (t) => ({
+      composition: t.field({ type: AlbumArtworkCompositionRef, resolve: (p) => p.composition }),
+      compositionEdge: t.field({ type: AlbumArtworkCompositionEdgeRef, resolve: (p) => p.composition }),
+    }),
+  },
+);
+
+builder.relayMutationField(
+  'dmbkAlbumArtworkRenameComposition',
+  {
+    inputFields: (t) => ({
+      id: t.globalID({ required: true, for: AlbumArtworkCompositionRef }),
+      name: t.string({ required: true, description: `1–${NAME_MAX} characters.` }),
+    }),
+  },
+  {
+    authScopes: { signedIn: true },
+    resolve: async (_root, { input }, context) => {
+      const name = input.name.trim();
+      if (!name || name.length > NAME_MAX) throw new InvalidInputError(`A name is 1–${NAME_MAX} characters.`);
+      return { composition: await renameAlbumArtworkComposition(context.viewer!, input.id.id, name) };
+    },
+  },
+  {
+    outputFields: (t) => ({
+      composition: t.field({ type: AlbumArtworkCompositionRef, resolve: (p) => p.composition }),
+    }),
+  },
+);
+
+builder.relayMutationField(
+  'dmbkAlbumArtworkDeleteComposition',
+  {
+    inputFields: (t) => ({
+      id: t.globalID({ required: true, for: AlbumArtworkCompositionRef }),
+    }),
+  },
+  {
+    authScopes: { signedIn: true },
+    resolve: async (_root, { input }, context) => ({
+      deletedId: await deleteAlbumArtworkComposition(context.viewer!, input.id.id),
+    }),
+  },
+  {
+    outputFields: (t) => ({
+      deletedId: t.globalID({ resolve: (p) => ({ type: 'AlbumArtworkComposition', id: p.deletedId }) }),
     }),
   },
 );
